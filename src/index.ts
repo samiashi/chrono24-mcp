@@ -42,7 +42,7 @@ import {
 } from "./parsers/taxonomy.js";
 import { parseModelGuide } from "./parsers/guide.js";
 import { parseRatings } from "./parsers/ratings.js";
-import { computeStats, estimateStats, type RankedPrice } from "./parsers/stats.js";
+import { computeStats, estimateStats, type PriceStats, type RankedPrice } from "./parsers/stats.js";
 import { z } from "zod";
 import {
   checkSavedSearchesInput,
@@ -296,7 +296,6 @@ function priceScopeOpts(scope: PriceScope, appliedFacets: Record<string, string>
     countryIds: scope.countries,
     facets: appliedFacets,
     sortorder: resolveSort("price_asc"),
-    pageSize: 60,
   };
 }
 
@@ -329,6 +328,45 @@ async function spreadSample(
     });
   }
   return { samples, pagesSampled: pages.map((p) => p.page), failedPages };
+}
+
+type Coverage = "full" | "cheapest-60" | "spread-sampled" | null;
+
+// Shared by get_price_stats and find_deals: cheapest-60 stats from page 1 by
+// default, rank-interpolated full-range estimates when spread sampling is
+// wanted (more priced results than one page holds). Degrades to cheapest-60
+// instead of failing when a sample page hits a challenge.
+async function samplePriceStats(
+  opts: SearchOptions,
+  first: SearchResult,
+  wantSpread: boolean,
+  extra?: ToolExtra,
+): Promise<{ stats: PriceStats | null; coverage: Coverage; pagesSampled?: number[]; degradedNote: string }> {
+  const prices = first.listings.map((l) => l.priceValue).filter((p): p is number => p !== null);
+  const stats = computeStats(prices);
+  if (!(wantSpread && first.totalCount !== null && first.totalCount > prices.length)) {
+    let coverage: Coverage = null;
+    if (stats)
+      coverage = first.totalCount !== null && first.totalCount <= stats.sampleSize ? "full" : "cheapest-60";
+    return { stats, coverage, degradedNote: "" };
+  }
+  const spread = await spreadSample(opts, first, extra);
+  if (spread.pagesSampled.length <= 1) {
+    return {
+      stats,
+      coverage: stats ? "cheapest-60" : null,
+      degradedNote: ` Full-range sampling failed for page(s) ${spread.failedPages.join(", ")} - falling back to cheapest-60 stats.`,
+    };
+  }
+  const estimated = estimateStats(spread.samples, first.totalCount ?? spread.samples.length);
+  return {
+    stats: estimated,
+    coverage: estimated ? "spread-sampled" : null,
+    pagesSampled: spread.pagesSampled,
+    degradedNote: spread.failedPages.length
+      ? ` Page(s) ${spread.failedPages.join(", ")} could not be sampled - the range estimate is partial.`
+      : "",
+  };
 }
 
 function parseRatingsSafe(body: string): ReturnType<typeof parseRatings> | null {
@@ -693,36 +731,12 @@ server.registerTool(
       const { applied, ignored } = partitionFacets(args.facets);
       const opts = priceScopeOpts(args, applied);
       const parsed = await pagedSearch(opts, 1);
-      const prices = parsed.listings.map((l) => l.priceValue).filter((p): p is number => p !== null);
-      const wantSpread =
-        args.sample === "spread" && parsed.totalCount !== null && parsed.totalCount > prices.length;
-      let stats;
-      let coverage: "full" | "cheapest-60" | "spread-sampled" | null;
-      let pagesSampled: number[] | undefined;
-      let degradedNote = "";
-      if (wantSpread) {
-        const spread = await spreadSample(opts, parsed, extra);
-        if (spread.pagesSampled.length <= 1) {
-          // sampling pages failed (e.g. Cloudflare) - fall back to cheapest-60
-          stats = computeStats(prices);
-          coverage = stats ? "cheapest-60" : null;
-          degradedNote = ` Full-range sampling failed for page(s) ${spread.failedPages.join(", ")} - falling back to cheapest-60 stats.`;
-        } else {
-          stats = estimateStats(spread.samples, parsed.totalCount ?? spread.samples.length);
-          coverage = stats ? "spread-sampled" : null;
-          pagesSampled = spread.pagesSampled;
-          if (spread.failedPages.length) {
-            degradedNote = ` Page(s) ${spread.failedPages.join(", ")} could not be sampled - the range estimate is partial.`;
-          }
-        }
-      } else {
-        stats = computeStats(prices);
-        coverage = stats
-          ? parsed.totalCount !== null && parsed.totalCount <= stats.sampleSize
-            ? "full"
-            : "cheapest-60"
-          : null;
-      }
+      const { stats, coverage, pagesSampled, degradedNote } = await samplePriceStats(
+        opts,
+        parsed,
+        args.sample === "spread",
+        extra,
+      );
       return ok({
         scope: {
           query: args.query ?? null,
@@ -771,7 +785,6 @@ server.registerTool(
         {
           customerId: args.customerId,
           sortorder: resolveSort(args.sort),
-          pageSize: 60,
         },
         args.page ?? 1,
         extra,
@@ -955,35 +968,12 @@ server.registerTool(
       const statsOpts = useGlobal ? priceScopeOpts({ ...args, countries: undefined }, applied) : scopedOpts;
       const statsFirst = useGlobal ? await pagedSearch(statsOpts, 1) : scoped;
 
-      const page1Prices = statsFirst.listings.map((l) => l.priceValue).filter((p): p is number => p !== null);
-      let stats;
-      let coverage: "full" | "cheapest-60" | "spread-sampled" | null = null;
-      let degradedNote = "";
-      const wantSpread =
-        args.sample !== "cheapest" &&
-        statsFirst.totalCount !== null &&
-        statsFirst.totalCount > page1Prices.length;
-      if (wantSpread) {
-        const spread = await spreadSample(statsOpts, statsFirst, extra);
-        if (spread.pagesSampled.length <= 1) {
-          stats = computeStats(page1Prices);
-          coverage = stats ? "cheapest-60" : null;
-          degradedNote = ` Full-range sampling failed for page(s) ${spread.failedPages.join(", ")} - using cheapest-60 stats instead.`;
-        } else {
-          stats = estimateStats(spread.samples, statsFirst.totalCount ?? spread.samples.length);
-          coverage = stats ? "spread-sampled" : null;
-          if (spread.failedPages.length) {
-            degradedNote = ` Page(s) ${spread.failedPages.join(", ")} could not be sampled - the range estimate is partial.`;
-          }
-        }
-      } else {
-        stats = computeStats(page1Prices);
-        coverage = stats
-          ? statsFirst.totalCount !== null && statsFirst.totalCount <= stats.sampleSize
-            ? "full"
-            : "cheapest-60"
-          : null;
-      }
+      const { stats, coverage, degradedNote } = await samplePriceStats(
+        statsOpts,
+        statsFirst,
+        args.sample !== "cheapest",
+        extra,
+      );
       const benchmark = useGlobal ? ("global" as const) : ("scope" as const);
       if (!stats) {
         const hints = zeroResultHints(args.query);

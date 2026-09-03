@@ -1,4 +1,4 @@
-import { load, type CheerioAPI } from "cheerio";
+import { load } from "cheerio";
 
 export interface Brand {
   id: string;
@@ -101,11 +101,10 @@ export function parseModels(html: string, brandSlug: string, brandName: string):
 
 // trim + case-fold + strip diacritics so "sohne" matches "A. Lange & Söhne"
 export const normalizeText = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().trim();
-const normalizeBrandText = normalizeText;
 
 export function filterBrands(brands: Brand[], query: string): Brand[] {
-  const q = normalizeBrandText(query);
-  return brands.filter((b) => normalizeBrandText(b.name).includes(q));
+  const q = normalizeText(query);
+  return brands.filter((b) => normalizeText(b.name).includes(q));
 }
 
 export function resolveBrand(brands: Brand[], input: string): Brand | null {
@@ -113,10 +112,10 @@ export function resolveBrand(brands: Brand[], input: string): Brand | null {
   if (/^\d+$/.test(trimmed)) {
     return brands.find((b) => b.id === trimmed) ?? { id: trimmed, name: trimmed };
   }
-  const q = normalizeBrandText(trimmed);
+  const q = normalizeText(trimmed);
   return (
-    brands.find((b) => normalizeBrandText(b.name) === q) ??
-    brands.find((b) => normalizeBrandText(b.name).includes(q)) ??
+    brands.find((b) => normalizeText(b.name) === q) ??
+    brands.find((b) => normalizeText(b.name).includes(q)) ??
     null
   );
 }
@@ -148,9 +147,4 @@ export function parseFacets(html: string): Facet[] {
     warnDrift("taxonomy", `only ${facets.length} facet selects found on search page`);
   }
   return facets;
-}
-
-export function countSelectOptions(html: string, name: string): number {
-  const $: CheerioAPI = load(html);
-  return $(`select[name="${name}"] option`).length;
 }

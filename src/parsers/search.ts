@@ -13,7 +13,6 @@ export interface SearchOptions {
   year?: number;
   countryIds?: string[];
   sortorder?: string;
-  pageSize?: number;
   certified?: boolean;
   customerId?: string;
   facets?: Record<string, string>;
@@ -114,7 +113,8 @@ export function buildSearchUrl(opts: SearchOptions): string {
   put("year", opts.year);
   for (const c of opts.countryIds ?? []) qs.append("countryIds", c);
   put("sortorder", opts.sortorder ?? "5");
-  put("pageSize", opts.pageSize ?? 60);
+  // fixed: pageMeta + spread-sample ranks assume 60 listings per page
+  qs.set("pageSize", "60");
   put("customerId", opts.customerId);
   if (opts.certified) qs.set("certified", "true");
   for (const [key, value] of Object.entries(opts.facets ?? {})) {
