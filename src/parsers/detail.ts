@@ -135,6 +135,21 @@ function parseSpecPrice(raw: string): number | null {
   return token ? parseLocalizedNumber(token) : null;
 }
 
+// Product.description is usually an auto-generated spec summary. The seller's
+// notes can disclose defects and repairs that appear nowhere else on the page.
+function extractDescription($: CheerioAPI, fallback: unknown): string {
+  const notes = $("c24-watch-notes .js-notes").first();
+  notes.find("br").replaceWith("\n");
+  const text = notes
+    .text()
+    .replace(/\u00ad/g, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+  return text || (typeof fallback === "string" ? fallback : "");
+}
+
 export function parseDetail(html: string): Omit<WatchDetail, "id" | "canonicalUrl"> {
   const $ = load(html);
   const product = findProductNode(collectJsonLd($));
@@ -192,7 +207,7 @@ export function parseDetail(html: string): Omit<WatchDetail, "id" | "canonicalUr
     scope: get("scope of delivery"),
     availability: get("availability"),
     shipsWithin: extractShipsWithin(html),
-    description: typeof product?.["description"] === "string" ? product["description"] : "",
+    description: extractDescription($, product?.["description"]),
     location: get("location"),
     images,
     specs,

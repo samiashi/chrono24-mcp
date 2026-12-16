@@ -208,6 +208,32 @@ describe("detail parser", () => {
     expect(detail.specs["caliber/movement"]).toBe("3135");
   });
 
+  it("uses the seller's condition notes from the listing, excluding dealer boilerplate", () => {
+    expect(detail.description).toContain("型番：16610");
+    expect(detail.description).toContain("【風防】");
+    expect(detail.description).not.toContain("The products listed are also available");
+  });
+
+  const product = `<script type="application/ld+json">
+    {"@type":"Product","description":"Automatic 40mm"}
+  </script>`;
+
+  it("preserves line breaks and seller disclosures even when JSON-LD only describes the specs", () => {
+    const html = `${product}
+      <div class="js-notes">Unrelated</div>
+      <c24-watch-notes>
+        <div class="js-notes"> Box &amp; papers<br>Rotor <b>damaged</b>.<br>
+          Ser&shy;vice required. </div>
+      </c24-watch-notes>`;
+    expect(parseDetail(html).description).toBe("Box & papers\nRotor damaged.\nService required.");
+  });
+
+  it("keeps the JSON-LD summary when seller notes are missing or blank", () => {
+    expect(parseDetail(product).description).toBe("Automatic 40mm");
+    const blank = '<c24-watch-notes><div class="js-notes">&nbsp;<br></div></c24-watch-notes>';
+    expect(parseDetail(product + blank).description).toBe("Automatic 40mm");
+  });
+
   it("collects the photo set", () => {
     expect(detail.images.length).toBeGreaterThan(5);
     expect(detail.images[0]).toContain("img.chrono24.com");
