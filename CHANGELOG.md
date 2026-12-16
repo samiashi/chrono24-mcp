@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/samiashi/chrono24-mcp/compare/v0.6.0...v0.6.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* preserve seller disclosures in watch descriptions ([e6b949b](https://github.com/samiashi/chrono24-mcp/commit/e6b949b403568c64fb2c76f68c601df07c784edd))
+
 ## [0.6.0](https://github.com/samiashi/chrono24-mcp/compare/v0.5.0...v0.6.0) (2026-09-01)
 
 
